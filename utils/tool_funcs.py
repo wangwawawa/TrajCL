@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 import math
@@ -8,6 +9,7 @@ from pynvml import *
 import psutil
 from sklearn.preprocessing import label_binarize
 from datetime import datetime, timezone, timedelta
+import pickle5 as pickle
 
 nvmlInit() # need initializztion here
 
@@ -171,7 +173,104 @@ class Metrics:
         for k, v in self.dic.items():
             dic_mean[k] = std(v)
         return dic_mean
-    
+
+
+class SemanticLookup:
+    def __init__(self, feature_dim: int, default_value: float = 0.0, mapping: dict = None, default_vector=None):
+        self.feature_dim = int(feature_dim)
+        self.default_value = float(default_value)
+
+        if default_vector is not None:
+            default_arr = np.asarray(default_vector, dtype=np.float32).reshape(-1)
+        else:
+            default_arr = np.full((self.feature_dim,), self.default_value, dtype=np.float32)
+
+        if self.feature_dim == 0:
+            default_arr = np.zeros((0,), dtype=np.float32)
+        elif default_arr.size < self.feature_dim:
+            pad_width = self.feature_dim - default_arr.size
+            default_arr = np.pad(default_arr, (0, pad_width), mode='constant', constant_values=self.default_value)
+        elif default_arr.size > self.feature_dim:
+            default_arr = default_arr[:self.feature_dim]
+
+        self.default = default_arr.astype(np.float32)
+        self.mapping = {}
+
+        if mapping:
+            for key, value in mapping.items():
+                try:
+                    idx = int(key)
+                except (TypeError, ValueError):
+                    continue
+                self.mapping[idx] = self._normalize(value)
+
+    def _normalize(self, value):
+        if self.feature_dim == 0:
+            return np.zeros((0,), dtype=np.float32)
+
+        arr = np.asarray(value, dtype=np.float32).reshape(-1)
+        if arr.size < self.feature_dim:
+            pad_width = self.feature_dim - arr.size
+            arr = np.pad(arr, (0, pad_width), mode='constant', constant_values=self.default_value)
+        elif arr.size > self.feature_dim:
+            arr = arr[:self.feature_dim]
+        return arr.astype(np.float32)
+
+    def get(self, key):
+        if self.feature_dim == 0:
+            return self.default
+        try:
+            idx = int(key)
+        except (TypeError, ValueError):
+            return self.default
+        return self.mapping.get(idx, self.default)
+
+    def is_active(self):
+        return self.feature_dim > 0
+
+
+def load_semantic_lookup(file_path: str, feature_dim: int, default_value: float = 0.0):
+    feature_dim = int(feature_dim)
+    lookup = SemanticLookup(feature_dim, default_value)
+
+    if feature_dim <= 0:
+        logging.info("Semantic features are disabled because feature_dim <= 0.")
+        return lookup
+
+    if not os.path.exists(file_path):
+        logging.warning("Semantic feature file not found: %s. Falling back to default vectors.", file_path)
+        return lookup
+
+    try:
+        with open(file_path, 'rb') as fh:
+            data = pickle.load(fh)
+    except Exception as exc:
+        logging.warning("Failed to load semantic feature file %s (%s). Falling back to defaults.", file_path, exc)
+        return lookup
+
+    mapping = {}
+    default_vector = None
+
+    if isinstance(data, dict):
+        default_vector = data.get('__default__', None)
+        for key, value in data.items():
+            if key == '__default__':
+                continue
+            mapping[key] = value
+    else:
+        if hasattr(data, 'detach'):
+            data = data.detach().cpu().numpy()
+        data = np.asarray(data, dtype=np.float32)
+        if data.ndim != 2:
+            logging.warning("Semantic feature file %s must be a 2D array; got shape %s. Using defaults instead.", file_path, data.shape)
+            return lookup
+        for idx, row in enumerate(data):
+            mapping[idx] = row
+
+    lookup = SemanticLookup(feature_dim, default_value, mapping, default_vector)
+    logging.info("Loaded semantic features from %s (#cells=%d, dim=%d).", file_path, len(lookup.mapping), feature_dim)
+    return lookup
+
 
 class Timer(object):
     _instance = None

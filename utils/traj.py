@@ -3,6 +3,7 @@ sys.path.append('..')
 import numpy as np
 import random
 import math
+import torch
 
 from config import Config
 from utils import tool_funcs
@@ -75,12 +76,29 @@ def generate_spatial_features(src, cs: CellSpace):
     x = (src[0][0] - cs.x_min) / (cs.x_max - cs.x_min)
     y = (src[0][1] - cs.y_min)/ (cs.y_max - cs.y_min)
     tgt.insert(0, [x, y, 0.0, 0.0] )
-    
+
     x = (src[-1][0] - cs.x_min) / (cs.x_max - cs.x_min)
     y = (src[-1][1] - cs.y_min)/ (cs.y_max - cs.y_min)
     tgt.append( [x, y, 0.0, 0.0] )
     # tgt = [length, 4]
     return tgt
+
+
+def generate_semantic_features(cell_ids, semantic_lookup):
+    if semantic_lookup is None or not semantic_lookup.is_active():
+        return None
+    return [semantic_lookup.get(cell_id) for cell_id in cell_ids]
+
+
+def generate_point_feature_tensor(cell_ids, coords, cs: CellSpace, semantic_lookup):
+    spatial_features = torch.tensor(generate_spatial_features(coords, cs), dtype=torch.float32)
+
+    semantic_features = generate_semantic_features(cell_ids, semantic_lookup)
+    if semantic_features is not None and len(semantic_features) > 0:
+        semantic_tensor = torch.from_numpy(np.stack(semantic_features)).to(torch.float32)
+        spatial_features = torch.cat((spatial_features, semantic_tensor), dim=1)
+
+    return spatial_features
 
 
 def traj_len(src):

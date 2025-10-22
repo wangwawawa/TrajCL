@@ -12,7 +12,7 @@ from torch.nn.utils.rnn import pad_sequence
 from config import Config as Config
 from utils import tool_funcs
 from utils.data_loader import read_trajsimi_simi_dataset, read_trajsimi_traj_dataset
-from utils.traj import merc2cell2, generate_spatial_features
+from utils.traj import merc2cell2, generate_point_feature_tensor
 
 
 # distance regression
@@ -41,9 +41,13 @@ class TrajSimi:
                                             Config.trajsimi_encoder_name, \
                                             Config.trajsimi_measure_fn_name, \
                                             Config.dumpfile_uniqueid)
-        
+
         self.cellspace = pickle.load(open(Config.dataset_cell_file, 'rb'))
         self.cellembs = pickle.load(open(Config.dataset_embs_file, 'rb')).to(Config.device) # tensor
+        self.semantic_lookup = tool_funcs.load_semantic_lookup(
+            Config.dataset_semantic_file,
+            Config.semantic_feature_dim,
+            Config.semantic_default_value)
 
 
     def train(self):
@@ -215,7 +219,8 @@ class TrajSimi:
             trajs = [datasets[d_idx] for d_idx in range(cur_index, end_index)]
 
             trajs_cell, trajs_p = zip(*[merc2cell2(t, self.cellspace) for t in trajs])
-            trajs_emb_p = [torch.tensor(generate_spatial_features(t, self.cellspace)) for t in trajs_p]
+            trajs_emb_p = [generate_point_feature_tensor(cells, points, self.cellspace, self.semantic_lookup)
+                           for cells, points in zip(trajs_cell, trajs_p)]
             trajs_emb_p = pad_sequence(trajs_emb_p, batch_first = False).to(Config.device)
 
             trajs_emb_cell = [self.cellembs[list(t)] for t in trajs_cell]
@@ -248,7 +253,8 @@ class TrajSimi:
             trajs = [datasets[d_idx] for d_idx in dataset_idxs_sample]
 
             trajs_cell, trajs_p = zip(*[merc2cell2(t, self.cellspace) for t in trajs])
-            trajs_emb_p = [torch.tensor(generate_spatial_features(t, self.cellspace)) for t in trajs_p]
+            trajs_emb_p = [generate_point_feature_tensor(cells, points, self.cellspace, self.semantic_lookup)
+                           for cells, points in zip(trajs_cell, trajs_p)]
             trajs_emb_p = pad_sequence(trajs_emb_p, batch_first = False).to(Config.device)
 
             trajs_emb_cell = [self.cellembs[list(t)] for t in trajs_cell]

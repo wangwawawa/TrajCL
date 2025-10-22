@@ -74,7 +74,7 @@ class TrajCL(nn.Module):
         return self
 
 
-def collate_and_augment(trajs, cellspace, embs, augfn1, augfn2):
+def collate_and_augment(trajs, cellspace, embs, augfn1, augfn2, semantic_lookup=None):
     # trajs: list of [[lon, lat], [,], ...]
 
     # 1. augment the input traj in order to form 2 augmented traj views
@@ -87,8 +87,10 @@ def collate_and_augment(trajs, cellspace, embs, augfn1, augfn2):
     trajs1_cell, trajs1_p = zip(*[merc2cell2(t, cellspace) for t in trajs1])
     trajs2_cell, trajs2_p = zip(*[merc2cell2(t, cellspace) for t in trajs2])
 
-    trajs1_emb_p = [torch.tensor(generate_spatial_features(t, cellspace)) for t in trajs1_p]
-    trajs2_emb_p = [torch.tensor(generate_spatial_features(t, cellspace)) for t in trajs2_p]
+    trajs1_emb_p = [generate_point_feature_tensor(cells, points, cellspace, semantic_lookup)
+                    for cells, points in zip(trajs1_cell, trajs1_p)]
+    trajs2_emb_p = [generate_point_feature_tensor(cells, points, cellspace, semantic_lookup)
+                    for cells, points in zip(trajs2_cell, trajs2_p)]
 
     trajs1_emb_p = pad_sequence(trajs1_emb_p, batch_first = False).to(Config.device)
     trajs2_emb_p = pad_sequence(trajs2_emb_p, batch_first = False).to(Config.device)
@@ -106,13 +108,14 @@ def collate_and_augment(trajs, cellspace, embs, augfn1, augfn2):
     return trajs1_emb_cell, trajs1_emb_p, trajs1_len, trajs2_emb_cell, trajs2_emb_p, trajs2_len
 
 
-def collate_for_test(trajs, cellspace, embs):
+def collate_for_test(trajs, cellspace, embs, semantic_lookup=None):
     # trajs: list of [[lon, lat], [,], ...]
 
     # behavior is similar to collate_and_augment, but no augmentation
 
     trajs2_cell, trajs2_p = zip(*[merc2cell2(t, cellspace) for t in trajs])
-    trajs2_emb_p = [torch.tensor(generate_spatial_features(t, cellspace)) for t in trajs2_p]
+    trajs2_emb_p = [generate_point_feature_tensor(cells, points, cellspace, semantic_lookup)
+                    for cells, points in zip(trajs2_cell, trajs2_p)]
     trajs2_emb_p = pad_sequence(trajs2_emb_p, batch_first = False).to(Config.device)
 
     trajs2_emb_cell = [embs[list(t)] for t in trajs2_cell]
@@ -135,14 +138,23 @@ class TrajCLTrainer:
 
         self.embs = pickle.load(open(Config.dataset_embs_file, 'rb')).to('cpu').detach() # tensor
         self.cellspace = pickle.load(open(Config.dataset_cell_file, 'rb'))
+        self.semantic_lookup = tool_funcs.load_semantic_lookup(
+            Config.dataset_semantic_file,
+            Config.semantic_feature_dim,
+            Config.semantic_default_value)
 
         train_dataset, _, _ = read_traj_dataset(Config.dataset_file)
-        self.train_dataloader = DataLoader(train_dataset, 
-                                            batch_size = Config.trajcl_batch_size, 
-                                            shuffle = False, 
-                                            num_workers = 0, 
-                                            drop_last = True, 
-                                            collate_fn = partial(collate_and_augment, cellspace = self.cellspace, embs = self.embs, augfn1 = self.aug1, augfn2 = self.aug2) )
+        self.train_dataloader = DataLoader(train_dataset,
+                                            batch_size = Config.trajcl_batch_size,
+                                            shuffle = False,
+                                            num_workers = 0,
+                                            drop_last = True,
+                                            collate_fn = partial(collate_and_augment,
+                                                                 cellspace=self.cellspace,
+                                                                 embs=self.embs,
+                                                                 augfn1=self.aug1,
+                                                                 augfn2=self.aug2,
+                                                                 semantic_lookup=self.semantic_lookup))
         
         self.model = TrajCL().to(Config.device)
         self.checkpoint_file = '{}/{}_TrajCL_best{}.pt'.format(Config.checkpoint_dir, Config.dataset_prefix, Config.dumpfile_uniqueid)
@@ -271,12 +283,12 @@ class TrajCLTrainer:
         for i in range(num_database // batch_size):
             if i == 0:
                 trajs1_emb, trajs1_emb_p, trajs1_len \
-                        = collate_for_test(q_lst, self.cellspace, self.embs)
+                        = collate_for_test(q_lst, self.cellspace, self.embs, self.semantic_lookup)
                 trajs1_emb = self.model.interpret(trajs1_emb, trajs1_emb_p, trajs1_len)
                 querys.append(trajs1_emb)
 
             trajs2_emb, trajs2_emb_p, trajs2_len \
-                    = collate_for_test(db_lst[i*batch_size : (i+1)*batch_size], self.cellspace, self.embs)
+                    = collate_for_test(db_lst[i*batch_size : (i+1)*batch_size], self.cellspace, self.embs, self.semantic_lookup)
             trajs2_emb = self.model.interpret(trajs2_emb, trajs2_emb_p, trajs2_len)
             databases.append(trajs2_emb)
 

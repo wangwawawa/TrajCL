@@ -28,6 +28,7 @@ class Config:
     dataset_file = ''
     dataset_cell_file = ''
     dataset_embs_file = ''
+    dataset_semantic_file = ''
 
     min_lon = 0.0
     min_lat = 0.0
@@ -39,12 +40,18 @@ class Config:
     cellspace_buffer = 500.0
 
     #===========TrajCL=============
-    trajcl_batch_size = 128 
+    trajcl_batch_size = 128
     cell_embedding_dim = 256
     seq_embedding_dim = 256
     moco_proj_dim =  seq_embedding_dim // 2
-    moco_nqueue = 2048 
+    moco_nqueue = 2048
     moco_temperature = 0.05
+
+    spatial_feature_dim = 4
+    use_semantic_features = True
+    semantic_feature_dim = 16
+    semantic_default_value = 0.0
+    spatial_semantic_hidden_dim = 64
 
     trajcl_training_epochs = 20
     trajcl_training_bad_patience = 5
@@ -105,7 +112,9 @@ class Config:
         
         cls.dataset_file = cls.root_dir + '/data/' + cls.dataset_prefix
         cls.dataset_cell_file = cls.dataset_file + '_cell' + str(int(cls.cell_size)) + '_cellspace.pkl'
-        cls.dataset_embs_file = cls.dataset_file + '_cell' + str(int(cls.cell_size)) + '_embdim' + str(cls.cell_embedding_dim) + '_embs.pkl'
+        cls.dataset_embs_file = (cls.dataset_file + '_cell' + str(int(cls.cell_size))
+                                 + '_embdim' + str(cls.cell_embedding_dim) + '_embs.pkl')
+        cls.dataset_semantic_file = cls.dataset_file + '_cell' + str(int(cls.cell_size)) + '_semantic.pkl'
         set_seed(cls.seed)
 
         cls.moco_proj_dim =  cls.seq_embedding_dim // 2
